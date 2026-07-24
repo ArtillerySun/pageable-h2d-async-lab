@@ -13,10 +13,14 @@ bytes_mib=256
 baseline_workers=2
 baseline_slots=4
 baseline_chunk_mib=2
-pool_threads=2
-pool_lanes=2
-pool_slots=4
-pool_chunk_mib=2
+fixed_staging_threads=2
+fixed_lanes=2
+fixed_slots_per_lane=4
+fixed_chunk_mib=2
+admission_staging_threads=2
+admission_bundles=2
+admission_slots_per_bundle=4
+admission_chunk_mib=2
 warmup=3
 iterations=10
 batch_jobs=0
@@ -40,14 +44,18 @@ Benchmark options:
   --baseline-workers N
   --baseline-slots N
   --baseline-chunk-mib N
-  --pool-threads N
-  --pool-lanes N
-  --pool-slots N
-  --pool-chunk-mib N
+  --fixed-staging-threads N
+  --fixed-lanes N
+  --fixed-slots-per-lane N
+  --fixed-chunk-mib N
+  --admission-staging-threads N
+  --admission-bundles N
+  --admission-slots-per-bundle N
+  --admission-chunk-mib N
   --batch-jobs N
   --warmup N
   --iterations N
-  --backend all|baseline|pool|admission
+  --backend all|baseline|fixed-lane|admission
 EOF
 }
 
@@ -58,7 +66,7 @@ while (( $# > 0 )); do
             usage
             exit 0
             ;;
-        --device|--bytes-mib|--baseline-workers|--baseline-slots|--baseline-chunk-mib|--pool-threads|--pool-lanes|--pool-slots|--pool-chunk-mib|--batch-jobs|--warmup|--iterations|--backend)
+        --device|--bytes-mib|--baseline-workers|--baseline-slots|--baseline-chunk-mib|--fixed-staging-threads|--fixed-lanes|--fixed-slots-per-lane|--fixed-chunk-mib|--admission-staging-threads|--admission-bundles|--admission-slots-per-bundle|--admission-chunk-mib|--batch-jobs|--warmup|--iterations|--backend)
             if (( $# < 2 )); then
                 echo "missing value after ${option}" >&2
                 exit 2
@@ -71,10 +79,14 @@ while (( $# > 0 )); do
                 --baseline-workers) baseline_workers="${value}" ;;
                 --baseline-slots) baseline_slots="${value}" ;;
                 --baseline-chunk-mib) baseline_chunk_mib="${value}" ;;
-                --pool-threads) pool_threads="${value}" ;;
-                --pool-lanes) pool_lanes="${value}" ;;
-                --pool-slots) pool_slots="${value}" ;;
-                --pool-chunk-mib) pool_chunk_mib="${value}" ;;
+                --fixed-staging-threads) fixed_staging_threads="${value}" ;;
+                --fixed-lanes) fixed_lanes="${value}" ;;
+                --fixed-slots-per-lane) fixed_slots_per_lane="${value}" ;;
+                --fixed-chunk-mib) fixed_chunk_mib="${value}" ;;
+                --admission-staging-threads) admission_staging_threads="${value}" ;;
+                --admission-bundles) admission_bundles="${value}" ;;
+                --admission-slots-per-bundle) admission_slots_per_bundle="${value}" ;;
+                --admission-chunk-mib) admission_chunk_mib="${value}" ;;
                 --batch-jobs) batch_jobs="${value}" ;;
                 --warmup) warmup="${value}" ;;
                 --iterations) iterations="${value}" ;;
@@ -144,10 +156,14 @@ benchmark_args=(
     --baseline-workers "${baseline_workers}"
     --baseline-slots "${baseline_slots}"
     --baseline-chunk-mib "${baseline_chunk_mib}"
-    --pool-threads "${pool_threads}"
-    --pool-lanes "${pool_lanes}"
-    --pool-slots "${pool_slots}"
-    --pool-chunk-mib "${pool_chunk_mib}"
+    --fixed-staging-threads "${fixed_staging_threads}"
+    --fixed-lanes "${fixed_lanes}"
+    --fixed-slots-per-lane "${fixed_slots_per_lane}"
+    --fixed-chunk-mib "${fixed_chunk_mib}"
+    --admission-staging-threads "${admission_staging_threads}"
+    --admission-bundles "${admission_bundles}"
+    --admission-slots-per-bundle "${admission_slots_per_bundle}"
+    --admission-chunk-mib "${admission_chunk_mib}"
     --batch-jobs "${batch_jobs}"
     --warmup "${warmup}"
     --iterations "${iterations}"

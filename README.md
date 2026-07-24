@@ -9,6 +9,18 @@
 项目不依赖任何业务框架，只依赖 CUDA Runtime、CUDA Driver API、CMake 和
 C++17。代码用于验证设计边界，不是生产传输库。
 
+## English summary
+
+This executable CUDA/C++ case study compares three pageable H2D designs:
+blocking staging, pre-submitted fixed lanes, and explicit admission control.
+It demonstrates how finite FIFO lanes can add a dependency edge that turns an
+otherwise acyclic multi-stream workload into a cycle. The fixed-lane prototype
+reduces successful-call latency on the recorded workload, but it cannot provide
+a general deadlock-freedom guarantee. The admission prototype instead returns
+`WouldBlock` without modifying the user stream when bounded resources are
+unavailable. The repository documents the claim boundary, reproducible tests,
+hardware-specific measurements, and production limitations.
+
 ## 先看结论
 
 pageable H2D 通常包含两段：
@@ -42,6 +54,16 @@ fixed-lane 原型不能提供一般性的无死锁保证。最清晰的两个工
 fixed-lane 异步池在普通 workload 中可以工作，也可以降低 host API 返回延迟；
 但有限 Lane 被未就绪任务占满后，内部 FIFO 顺序可能把调用者原本无环的依赖图
 变成环。因此它只作为研究对象和反例平台保留。
+
+```mermaid
+flowchart LR
+    B["blocker B0<br/>等待 gate"] -->|"内部 Lane FIFO 新增的顺序"| R["ready Job R"]
+    R -->|"H2D 完成后的下游工作"| G["写入 gate"]
+    G -->|"解除 blocker"| B
+```
+
+调用者原始依赖只有 `R -> gate -> B0`，没有环。fixed-lane 把 `R` 排在 `B0`
+之后，新增 `B0 -> R`，才形成上图的闭环。
 
 仓库没有证明“所有 pageable H2D 异步设计都不可能”。late submission progress
 engine、与上层 DAG 调度器协作等模型没有被形式化排除，只在研究笔记中讨论其额外
@@ -174,7 +196,7 @@ ctest --test-dir build --output-on-failure
 
 ```bash
 ./build/transfer_bench --backend baseline
-./build/transfer_bench --backend pool
+./build/transfer_bench --backend fixed-lane
 ./build/transfer_bench --backend admission
 ```
 
@@ -186,14 +208,18 @@ ctest --test-dir build --output-on-failure
 --baseline-workers N
 --baseline-slots N
 --baseline-chunk-mib N
---pool-threads N
---pool-lanes N
---pool-slots N
---pool-chunk-mib N
+--fixed-staging-threads N
+--fixed-lanes N
+--fixed-slots-per-lane N
+--fixed-chunk-mib N
+--admission-staging-threads N
+--admission-bundles N
+--admission-slots-per-bundle N
+--admission-chunk-mib N
 --batch-jobs N
 --warmup N
 --iterations N
---backend all|baseline|pool|admission
+--backend all|baseline|fixed-lane|admission
 --skip-self-tests
 ```
 
@@ -225,9 +251,11 @@ NUMA 绑核只是一种受控实验条件。真实部署未必绑定 CPU 和内�
 还可能报告 NUMA node `-1`，此时应使用默认的 `MODE=natural`。不能用受控结果
 代替实际负载。
 
-默认 baseline 和 pool 都使用 2 个 CPU worker、2 条内部 copy stream、每条 4
-个 2 MiB slot，总 pinned memory 均为 16 MiB。修改参数后，应同时报告两侧的
-线程、stream 和 pinned memory；资源不匹配的结果只能作行为对照。
+默认 baseline、fixed-lane 和 admission 都使用 2 个 CPU staging worker、2 个
+copy 资源、每个资源 4 个 2 MiB slot，总 pinned memory 均为 16 MiB。
+fixed-lane 的 copy 资源是 Lane，admission 的 copy 资源是 bundle。修改参数后，
+应同时报告三条路径的线程、stream 和 pinned memory；资源不匹配的结果只能作行为
+对照。
 
 ## 测试在证明什么
 

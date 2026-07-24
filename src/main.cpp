@@ -29,10 +29,14 @@ struct Options {
   std::size_t baseline_workers = 2;
   std::size_t baseline_slots = 4;
   std::size_t baseline_chunk_bytes = 2u << 20;
-  std::size_t pool_threads = 2;
-  std::size_t pool_lanes = 2;
-  std::size_t pool_slots = 4;
-  std::size_t pool_chunk_bytes = 2u << 20;
+  std::size_t fixed_staging_threads = 2;
+  std::size_t fixed_lanes = 2;
+  std::size_t fixed_slots_per_lane = 4;
+  std::size_t fixed_chunk_bytes = 2u << 20;
+  std::size_t admission_staging_threads = 2;
+  std::size_t admission_bundles = 2;
+  std::size_t admission_slots_per_bundle = 4;
+  std::size_t admission_chunk_bytes = 2u << 20;
   std::size_t batch_jobs = 0;
   int warmup = 1;
   int iterations = 5;
@@ -80,15 +84,29 @@ Options parseOptions(int argc, char **argv) {
     } else if (arg == "--baseline-chunk-mib") {
       options.baseline_chunk_bytes =
           parseUnsigned(requireValue(), "--baseline-chunk-mib") << 20;
-    } else if (arg == "--pool-threads") {
-      options.pool_threads = parseUnsigned(requireValue(), "--pool-threads");
-    } else if (arg == "--pool-lanes") {
-      options.pool_lanes = parseUnsigned(requireValue(), "--pool-lanes");
-    } else if (arg == "--pool-slots") {
-      options.pool_slots = parseUnsigned(requireValue(), "--pool-slots");
-    } else if (arg == "--pool-chunk-mib") {
-      options.pool_chunk_bytes =
-          parseUnsigned(requireValue(), "--pool-chunk-mib") << 20;
+    } else if (arg == "--fixed-staging-threads") {
+      options.fixed_staging_threads =
+          parseUnsigned(requireValue(), "--fixed-staging-threads");
+    } else if (arg == "--fixed-lanes") {
+      options.fixed_lanes = parseUnsigned(requireValue(), "--fixed-lanes");
+    } else if (arg == "--fixed-slots-per-lane") {
+      options.fixed_slots_per_lane =
+          parseUnsigned(requireValue(), "--fixed-slots-per-lane");
+    } else if (arg == "--fixed-chunk-mib") {
+      options.fixed_chunk_bytes =
+          parseUnsigned(requireValue(), "--fixed-chunk-mib") << 20;
+    } else if (arg == "--admission-staging-threads") {
+      options.admission_staging_threads =
+          parseUnsigned(requireValue(), "--admission-staging-threads");
+    } else if (arg == "--admission-bundles") {
+      options.admission_bundles =
+          parseUnsigned(requireValue(), "--admission-bundles");
+    } else if (arg == "--admission-slots-per-bundle") {
+      options.admission_slots_per_bundle =
+          parseUnsigned(requireValue(), "--admission-slots-per-bundle");
+    } else if (arg == "--admission-chunk-mib") {
+      options.admission_chunk_bytes =
+          parseUnsigned(requireValue(), "--admission-chunk-mib") << 20;
     } else if (arg == "--batch-jobs") {
       options.batch_jobs = parseUnsigned(requireValue(), "--batch-jobs");
     } else if (arg == "--warmup") {
@@ -111,16 +129,23 @@ Options parseOptions(int argc, char **argv) {
           << "  --baseline-slots N         pinned slots per baseline worker "
              "(default 4)\n"
           << "  --baseline-chunk-mib N     baseline chunk size (default 2)\n"
-          << "  --pool-threads N           pool CPU staging threads (default "
-             "2)\n"
-          << "  --pool-lanes N             independent copy lanes (default 2)\n"
-          << "  --pool-slots N             pool pinned slots (default 4)\n"
-          << "  --pool-chunk-mib N         pool chunk size (default 2)\n"
+          << "  --fixed-staging-threads N  fixed-lane CPU staging threads "
+             "(default 2)\n"
+          << "  --fixed-lanes N            fixed copy lanes (default 2)\n"
+          << "  --fixed-slots-per-lane N   pinned slots per fixed Lane "
+             "(default 4)\n"
+          << "  --fixed-chunk-mib N        fixed-lane chunk size (default 2)\n"
+          << "  --admission-staging-threads N admission CPU staging threads "
+             "(default 2)\n"
+          << "  --admission-bundles N      admission bundles (default 2)\n"
+          << "  --admission-slots-per-bundle N pinned slots per bundle "
+             "(default 4)\n"
+          << "  --admission-chunk-mib N    admission chunk size (default 2)\n"
           << "  --batch-jobs N             concurrent user streams (default 0: "
              "disabled)\n"
           << "  --warmup N                 warmup iterations (default 1)\n"
           << "  --iterations N             measured iterations (default 5)\n"
-          << "  --backend all|baseline|pool|admission backend selection\n"
+          << "  --backend all|baseline|fixed-lane|admission backend selection\n"
           << "  --skip-self-tests          run timed benchmarks only\n";
       std::exit(0);
     } else {
@@ -129,14 +154,18 @@ Options parseOptions(int argc, char **argv) {
   }
 
   if (options.backend != "all" && options.backend != "baseline" &&
-      options.backend != "pool" && options.backend != "admission") {
+      options.backend != "fixed-lane" && options.backend != "admission") {
     throw std::invalid_argument(
-        "--backend must be all, baseline, pool, or admission");
+        "--backend must be all, baseline, fixed-lane, or admission");
   }
   if (options.bytes == 0 || options.baseline_workers == 0 ||
       options.baseline_slots == 0 || options.baseline_chunk_bytes == 0 ||
-      options.pool_threads == 0 || options.pool_lanes == 0 ||
-      options.pool_slots == 0 || options.pool_chunk_bytes == 0 ||
+      options.fixed_staging_threads == 0 || options.fixed_lanes == 0 ||
+      options.fixed_slots_per_lane == 0 || options.fixed_chunk_bytes == 0 ||
+      options.admission_staging_threads == 0 ||
+      options.admission_bundles == 0 ||
+      options.admission_slots_per_bundle == 0 ||
+      options.admission_chunk_bytes == 0 ||
       options.iterations <= 0) {
     throw std::invalid_argument(
         "sizes, counts, and iterations must be positive");
@@ -381,7 +410,7 @@ void benchmarkAsync(TransferContext &context, const Options &options,
 
     // With at least two lanes, an unrelated ready stream must finish while a
     // different lane is stalled on a long upstream dependency.
-    if (options.pool_lanes >= 2) {
+    if (options.fixed_lanes >= 2) {
       const std::size_t isolation_bytes = self_test_bytes;
       void *delayed_dst = nullptr;
       void *ready_dst = nullptr;
@@ -667,14 +696,29 @@ int main(int argc, char **argv) {
                    baseline_config.chunk_bytes) >>
                   20)
               << " MiB\n"
-              << "Pool threads       : " << options.pool_threads << "\n"
-              << "Pool lanes         : " << options.pool_lanes << "\n"
-              << "Pool slots         : " << options.pool_slots << "\n"
-              << "Pool chunk         : " << (options.pool_chunk_bytes >> 20)
+              << "Fixed staging thr. : " << options.fixed_staging_threads
+              << "\n"
+              << "Fixed lanes        : " << options.fixed_lanes << "\n"
+              << "Fixed slots        : " << options.fixed_slots_per_lane
+              << " per Lane\n"
+              << "Fixed chunk        : " << (options.fixed_chunk_bytes >> 20)
               << " MiB\n"
-              << "Pool pinned        : "
-              << ((options.pool_lanes * options.pool_slots *
-                   options.pool_chunk_bytes) >>
+              << "Fixed pinned       : "
+              << ((options.fixed_lanes * options.fixed_slots_per_lane *
+                   options.fixed_chunk_bytes) >>
+                  20)
+              << " MiB\n"
+              << "Admission stage thr: " << options.admission_staging_threads
+              << "\n"
+              << "Admission bundles  : " << options.admission_bundles << "\n"
+              << "Admission slots    : "
+              << options.admission_slots_per_bundle << " per bundle\n"
+              << "Admission chunk    : "
+              << (options.admission_chunk_bytes >> 20) << " MiB\n"
+              << "Admission pinned   : "
+              << ((options.admission_bundles *
+                   options.admission_slots_per_bundle *
+                   options.admission_chunk_bytes) >>
                   20)
               << " MiB\n";
 
@@ -694,13 +738,13 @@ int main(int argc, char **argv) {
                         device_destination, user_stream);
     }
 
-    if (options.backend == "all" || options.backend == "pool") {
+    if (options.backend == "all" || options.backend == "fixed-lane") {
       TransferConfig config;
       config.device = options.device;
-      config.staging_threads = options.pool_threads;
-      config.copy_lanes = options.pool_lanes;
-      config.pinned_slots = options.pool_slots;
-      config.chunk_bytes = options.pool_chunk_bytes;
+      config.staging_threads = options.fixed_staging_threads;
+      config.copy_lanes = options.fixed_lanes;
+      config.pinned_slots = options.fixed_slots_per_lane;
+      config.chunk_bytes = options.fixed_chunk_bytes;
       TransferContext context(config);
       benchmarkAsync(context, options, host_source.data(), device_destination,
                      user_stream);
@@ -710,10 +754,10 @@ int main(int argc, char **argv) {
     if (options.backend == "all" || options.backend == "admission") {
       AdmissionConfig config;
       config.device = options.device;
-      config.staging_threads = options.pool_threads;
-      config.bundles = options.pool_lanes;
-      config.pinned_slots = options.pool_slots;
-      config.chunk_bytes = options.pool_chunk_bytes;
+      config.staging_threads = options.admission_staging_threads;
+      config.bundles = options.admission_bundles;
+      config.pinned_slots = options.admission_slots_per_bundle;
+      config.chunk_bytes = options.admission_chunk_bytes;
       AdmissionContext context(config);
       benchmarkAdmission(context, options, host_source.data(),
                          device_destination, user_stream);

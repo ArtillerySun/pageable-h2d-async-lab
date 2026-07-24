@@ -84,10 +84,14 @@ MODE=local RUNS=3 ./scripts/run_repro.sh \
   --baseline-workers 2 \
   --baseline-slots 4 \
   --baseline-chunk-mib 2 \
-  --pool-threads 2 \
-  --pool-lanes 2 \
-  --pool-slots 4 \
-  --pool-chunk-mib 2 \
+  --fixed-staging-threads 2 \
+  --fixed-lanes 2 \
+  --fixed-slots-per-lane 4 \
+  --fixed-chunk-mib 2 \
+  --admission-staging-threads 2 \
+  --admission-bundles 2 \
+  --admission-slots-per-bundle 4 \
+  --admission-chunk-mib 2 \
   --warmup 2 \
   --iterations 5 \
   --backend all

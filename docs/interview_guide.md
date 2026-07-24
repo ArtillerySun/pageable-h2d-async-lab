@@ -246,7 +246,7 @@ Job 描述符可以排队，但预提交所需的 pinned 资源、completion pro
 
 ```bash
 ./build/transfer_bench --backend baseline
-./build/transfer_bench --backend pool
+./build/transfer_bench --backend fixed-lane
 ./build/transfer_bench --backend admission
 ```
 
