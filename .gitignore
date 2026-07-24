@@ -1,0 +1,8 @@
+/build/
+/out/
+*.nsys-rep
+*.sqlite
+compile_commands.json
+*.log
+.vscode/
+.idea/
